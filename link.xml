@@ -1,4 +1,4 @@
-﻿<linker>
-  <assembly fullname="AdjustSdk.Scripts" preserve="all"/>
-  <assembly fullname="Unity.Adjust" preserve="all"/>
+<linker>
+  <assembly fullname="AdjustSdk.Scripts" ignoreIfMissing="1" preserve="all"/>
+  <assembly fullname="Unity.Adjust" ignoreIfMissing="1" preserve="all"/>
 </linker>
