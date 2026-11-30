@@ -40,8 +40,8 @@ Thêm dependency trỏ tới kho lưu trữ GitHub:
 ```json
 {
   "dependencies": {
-    "com.unity.core": "https://github.com/thoxuong92/com.unity.core.git",
-    "com.unity.adjust": "https://github.com/thoxuong92/com.unity.adjust.git"
+    "com.se7en.core": "https://github.com/thoxuong92/com.unity.core.git",
+    "com.se7en.adjust": "https://github.com/thoxuong92/com.unity.adjust.git"
   }
 }
 ```

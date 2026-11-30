@@ -1,5 +1,5 @@
 {
-  "name": "com.unity.adjust",
+  "name": "com.se7en.adjust",
   "version": "1.0.0",
   "displayName": "Unity Adjust Service",
   "description": "Adjust Attribution, Deep Linking, SKAdNetwork & Impression-Level Ad Revenue Tracking for Unity Core Framework.",
@@ -22,6 +22,6 @@
     "url": "https://github.com/thoxuong92/com.unity.adjust.git"
   },
   "dependencies": {
-    "com.unity.core": "1.0.0"
+    "com.se7en.core": "1.0.0"
   }
 }

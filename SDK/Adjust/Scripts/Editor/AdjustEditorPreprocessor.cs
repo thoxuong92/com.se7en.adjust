@@ -46,7 +46,7 @@ namespace AdjustSdk
         {
             var isAdjustManifestUsed = false;
             var androidPluginsPath = Path.Combine(Application.dataPath, "Plugins/Android");
-            var adjustManifestPath = "Packages/com.unity.adjust/SDK/Adjust/Native/Android/AdjustAndroidManifest.xml";
+            var adjustManifestPath = "Packages/com.se7en.adjust/SDK/Adjust/Native/Android/AdjustAndroidManifest.xml";
             
             if(!File.Exists(adjustManifestPath))
             {
