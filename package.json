@@ -1,9 +1,9 @@
 {
   "name": "com.se7en.adjust",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "displayName": "Unity Adjust Service",
   "description": "Adjust Attribution, Deep Linking, SKAdNetwork & Impression-Level Ad Revenue Tracking for Unity Core Framework.",
-  "unity": "2021.3",
+  "unity": "2022.3",
   "keywords": [
     "unity",
     "adjust",

@@ -19,6 +19,8 @@ namespace AdjustSdk
     public class AdjustEditor : AssetPostprocessor
     {
         private const int AdjustEditorPostProcesssBuildPriority = 90;
+        private const int AdjustEditorRemoveGoogleOdmPodPriority = 39; // right before edm4u generates podfile (40)
+        private const string GoogleOdmPluginPodName = "'Adjust/AdjustGoogleOdmPlugin'";
         private const string TargetUnityIphonePodfileLine = "target 'Unity-iPhone' do";
         private const string UseFrameworksPodfileLine = "use_frameworks!";
         private const string UseFrameworksDynamicPodfileLine = "use_frameworks! :linkage => :dynamic";
@@ -28,6 +30,27 @@ namespace AdjustSdk
         public static void OnPostprocessBuild(BuildTarget target, string projectPath)
         {
             RunPostBuildScript(target: target, projectPath: projectPath);
+        }
+
+        [PostProcessBuild(AdjustEditorRemoveGoogleOdmPodPriority)]
+        public static void OnPostprocessBuildRemoveGoogleOdmPod(BuildTarget target, string projectPath)
+        {
+            if (target != BuildTarget.iOS || AdjustSettings.iOSGoogleOdmPlugin)
+            {
+                return;
+            }
+
+            var podfilePath = Path.Combine(projectPath, "Podfile");
+            if (!File.Exists(podfilePath))
+            {
+                return;
+            }
+
+            var lines = File.ReadAllLines(podfilePath);
+            if (lines.Any(line => line.Contains(GoogleOdmPluginPodName)))
+            {
+                File.WriteAllLines(podfilePath, lines.Where(line => !line.Contains(GoogleOdmPluginPodName)).ToArray());
+            }
         }
 
         private static void RunPostBuildScript(BuildTarget target, string projectPath = "")
@@ -47,6 +70,13 @@ namespace AdjustSdk
     #else
                 string xcodeTarget = xcodeProject.TargetGuidByName("Unity-iPhone");
     #endif
+                string xcodeFrameworksTarget = xcodeTarget;
+    #if UNITY_2019_3_OR_NEWER
+                if (AdjustSettings.iOSFrameworksLinkToUnityFramework)
+                {
+                    xcodeFrameworksTarget = xcodeProject.GetUnityFrameworkTargetGuid();
+                }
+    #endif
                 HandlePlistIosChanges(projectPath);
 
                 if (AdjustSettings.iOSUniversalLinksDomains.Length > 0)
@@ -64,7 +94,7 @@ namespace AdjustSdk
                 if (AdjustSettings.iOSFrameworkAdSupport)
                 {
                     Debug.Log("[Adjust]: Adding AdSupport.framework to Xcode project.");
-                    xcodeProject.AddFrameworkToProject(xcodeTarget, "AdSupport.framework", true);
+                    xcodeProject.AddFrameworkToProject(xcodeFrameworksTarget, "AdSupport.framework", true);
                     Debug.Log("[Adjust]: AdSupport.framework added successfully.");
                 }
                 else
@@ -74,7 +104,7 @@ namespace AdjustSdk
                 if (AdjustSettings.iOSFrameworkAdServices)
                 {
                     Debug.Log("[Adjust]: Adding AdServices.framework to Xcode project.");
-                    xcodeProject.AddFrameworkToProject(xcodeTarget, "AdServices.framework", true);
+                    xcodeProject.AddFrameworkToProject(xcodeFrameworksTarget, "AdServices.framework", true);
                     Debug.Log("[Adjust]: AdServices.framework added successfully.");
                 }
                 else
@@ -84,7 +114,7 @@ namespace AdjustSdk
                 if (AdjustSettings.iOSFrameworkStoreKit)
                 {
                     Debug.Log("[Adjust]: Adding StoreKit.framework to Xcode project.");
-                    xcodeProject.AddFrameworkToProject(xcodeTarget, "StoreKit.framework", true);
+                    xcodeProject.AddFrameworkToProject(xcodeFrameworksTarget, "StoreKit.framework", true);
                     Debug.Log("[Adjust]: StoreKit.framework added successfully.");
                 }
                 else
@@ -94,7 +124,7 @@ namespace AdjustSdk
                 if (AdjustSettings.iOSFrameworkAppTrackingTransparency)
                 {
                     Debug.Log("[Adjust]: Adding AppTrackingTransparency.framework to Xcode project.");
-                    xcodeProject.AddFrameworkToProject(xcodeTarget, "AppTrackingTransparency.framework", true);
+                    xcodeProject.AddFrameworkToProject(xcodeFrameworksTarget, "AppTrackingTransparency.framework", true);
                     Debug.Log("[Adjust]: AppTrackingTransparency.framework added successfully.");
                 }
                 else
@@ -118,6 +148,13 @@ namespace AdjustSdk
                 // potential AdjustSigSdk.xcframework embedding
                 Debug.Log("[Adjust]: Checking whether AdjustSigSdk.xcframework needs to be embedded or not...");
                 EmbedAdjustSignatureIfNeeded(projectPath, xcodeProject, xcodeTarget);
+                EmbedAdjustSwiftPackageProductsIfNeeded(xcodeProject, xcodeTarget);
+
+                // Google ODM classes are looked up by name at runtime, so the linker drops them unless -ObjC is set.
+                if (AdjustSettings.iOSGoogleOdmPlugin && !string.IsNullOrEmpty(xcodeTargetUnityFramework))
+                {
+                    xcodeProject.AddBuildProperty(xcodeTargetUnityFramework, "OTHER_LDFLAGS", "-ObjC");
+                }
 
                 // Save the changes to Xcode project file.
                 xcodeProject.WriteToFile(xcodeProjectPath);
@@ -161,6 +198,39 @@ namespace AdjustSdk
             project.SetBuildProperty(targetGuid, "LD_RUNPATH_SEARCH_PATHS", runpathSearchPaths);
 #endif
             Debug.Log("[Adjust]: Embedding process completed.");
+        }
+
+        // When the Adjust SDK is added as Swift package, it gets linked to UnityFramework only.
+        // Xcode then leaves AdjustSigSdk.framework and the SDK privacy manifest bundle out of the app.
+        private static void EmbedAdjustSwiftPackageProductsIfNeeded(PBXProject project, string targetGuid)
+        {
+            if (!project.WriteToString().Contains("productName = AdjustSdk;"))
+            {
+                return;
+            }
+
+            Debug.Log("[Adjust]: Adjust SDK is added as Swift package. Embedding AdjustSigSdk.framework and privacy manifest bundle...");
+
+            // An earlier CocoaPods build that this build is appended to embeds AdjustSigSdk.xcframework from the Pods directory, which is gone now.
+            var podsFrameworkGuid = project.FindFileGuidByProjectPath("Pods/AdjustSignature/AdjustSigSdk.xcframework");
+            if (podsFrameworkGuid != null)
+            {
+                project.RemoveFile(podsFrameworkGuid);
+            }
+
+            var frameworkGuid = project.FindFileGuidByProjectPath("Frameworks/AdjustSigSdk.framework");
+            if (frameworkGuid == null)
+            {
+                frameworkGuid = project.AddFile("AdjustSigSdk.framework", "Frameworks/AdjustSigSdk.framework", PBXSourceTree.Build);
+            }
+            project.AddFileToEmbedFrameworks(targetGuid, frameworkGuid);
+
+            var bundleGuid = project.FindFileGuidByProjectPath("AdjustSdk_AdjustSdk.bundle");
+            if (bundleGuid == null)
+            {
+                bundleGuid = project.AddFile("AdjustSdk_AdjustSdk.bundle", "AdjustSdk_AdjustSdk.bundle", PBXSourceTree.Build);
+            }
+            project.AddFileToBuild(targetGuid, bundleGuid);
         }
 
         private static bool ShouldEmbedDynamicLibraries(string buildPath)

@@ -2,13 +2,19 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
+#if UNITY_6000_5_OR_NEWER
+using Unity.Scripting.LifecycleManagement;
+#endif
 
 namespace AdjustSdk
 {
 #if UNITY_ANDROID
+#if UNITY_6000_5_OR_NEWER
+    [NoAutoStaticsCleanup]
+#endif
     public class AdjustAndroid
     {
-        private const string sdkPrefix = "unity5.4.0";
+        private const string sdkPrefix = "unity5.8.3";
         private static bool isDeferredDeeplinkOpeningEnabled = true;
         private static AndroidJavaClass ajcAdjust = new AndroidJavaClass("com.adjust.sdk.Adjust");
         private static AndroidJavaObject ajoCurrentActivity = new AndroidJavaClass("com.unity3d.player.UnityPlayer").GetStatic<AndroidJavaObject>("currentActivity");
@@ -18,9 +24,9 @@ namespace AdjustSdk
         private static EventTrackingSucceededListener onEventTrackingSucceededListener;
         private static SessionTrackingFailedListener onSessionTrackingFailedListener;
         private static SessionTrackingSucceededListener onSessionTrackingSucceededListener;
-        private static VerificationResultListener onVerificationResultListener;
-        private static VerificationResultListener onVerifyAndTrackListener;
+        private static RemoteTriggerListener onRemoteTriggerListener;
         private static DeeplinkResolutionListener onDeeplinkResolvedListener;
+        private static ThirdPartySharingSettingsChangedListener onThirdPartySharingSettingsChangedListener;
 
         public static void InitSdk(AdjustConfig adjustConfig)
         {
@@ -139,6 +145,69 @@ namespace AdjustSdk
                     ajoAdjustConfig.Call("setFbAppId", adjustConfig.FbAppId);
                 }
 
+                // check if app set ID reading should be disabled
+                if (adjustConfig.IsAppSetIdReadingEnabled != null)
+                {
+                    if (adjustConfig.IsAppSetIdReadingEnabled == false)
+                    {
+                        ajoAdjustConfig.Call("disableAppSetIdReading");
+                    }
+                }
+
+                // check if Google advertising ID reading should be disabled
+                if (adjustConfig.IsGoogleAdIdReadingEnabled != null)
+                {
+                    if (adjustConfig.IsGoogleAdIdReadingEnabled == false)
+                    {
+                        ajoAdjustConfig.Call("disableGoogleAdIdReading");
+                    }
+                }
+
+                // check if Android ID reading should be disabled
+                if (adjustConfig.IsAndroidIdReadingEnabled != null)
+                {
+                    if (adjustConfig.IsAndroidIdReadingEnabled == false)
+                    {
+                        ajoAdjustConfig.Call("disableAndroidIdReading");
+                    }
+                }
+
+                // check if FB ID reading should be disabled
+                if (adjustConfig.IsFbIdReadingEnabled != null)
+                {
+                    if (adjustConfig.IsFbIdReadingEnabled == false)
+                    {
+                        ajoAdjustConfig.Call("disableFbIdReading");
+                    }
+                }
+
+                // check if Fire advertising ID reading should be disabled
+                if (adjustConfig.IsFireAdIdReadingEnabled != null)
+                {
+                    if (adjustConfig.IsFireAdIdReadingEnabled == false)
+                    {
+                        ajoAdjustConfig.Call("disableFireAdIdReading");
+                    }
+                }
+
+                // check if reading of device IDs from plugins should be disabled
+                if (adjustConfig.IsDeviceIdsFromPluginsReadingEnabled != null)
+                {
+                    if (adjustConfig.IsDeviceIdsFromPluginsReadingEnabled == false)
+                    {
+                        ajoAdjustConfig.Call("disableDeviceIdsFromPluginsReading");
+                    }
+                }
+
+                // check if reading of all the device IDs should be disabled
+                if (adjustConfig.IsDeviceIdsReadingEnabled != null)
+                {
+                    if (adjustConfig.IsDeviceIdsReadingEnabled == false)
+                    {
+                        ajoAdjustConfig.Call("disableDeviceIdsReading");
+                    }
+                }
+
                 // check if user has set default tracker token
                 if (adjustConfig.DefaultTracker != null)
                 {
@@ -235,6 +304,21 @@ namespace AdjustSdk
                 {
                     onDeferredDeeplinkListener = new DeferredDeeplinkListener(adjustConfig.DeferredDeeplinkDelegate);
                     ajoAdjustConfig.Call("setOnDeferredDeeplinkResponseListener", onDeferredDeeplinkListener);
+                }
+
+                // check remote trigger delegate
+                if (adjustConfig.RemoteTriggerDelegate != null)
+                {
+                    onRemoteTriggerListener = new RemoteTriggerListener(adjustConfig.RemoteTriggerDelegate);
+                    ajoAdjustConfig.Call("setOnRemoteTriggerListener", onRemoteTriggerListener);
+                }
+
+                // check third party sharing settings changed delegate
+                if (adjustConfig.ThirdPartySharingSettingsChangedDelegate != null)
+                {
+                    onThirdPartySharingSettingsChangedListener =
+                        new ThirdPartySharingSettingsChangedListener(adjustConfig.ThirdPartySharingSettingsChangedDelegate);
+                    ajoAdjustConfig.Call("setOnThirdPartySharingSettingsChangedListener", onThirdPartySharingSettingsChangedListener);
                 }
 
                 // initialise and start the SDK
@@ -590,10 +674,22 @@ namespace AdjustSdk
             ajcAdjust.CallStatic("getAdid", onAdidReadProxy);
         }
 
+        public static void GetAdidWithTimeout(int timeoutInMilliseconds, Action<string> onAdidRead) 
+        {
+            AdidReadListener onAdidReadProxy = new AdidReadListener(onAdidRead);
+            ajcAdjust.CallStatic("getAdidWithTimeout", ajoCurrentActivity, (long)timeoutInMilliseconds, onAdidReadProxy);
+        }
+
         public static void GetAttribution(Action<AdjustAttribution> onAttributionRead) 
         {
             AttributionReadListener onAttributionReadProxy = new AttributionReadListener(onAttributionRead);
             ajcAdjust.CallStatic("getAttribution", onAttributionReadProxy);
+        }
+
+        public static void GetAttributionWithTimeout(int timeoutInMilliseconds, Action<AdjustAttribution> onAttributionRead) 
+        {
+            AttributionReadListener onAttributionReadProxy = new AttributionReadListener(onAttributionRead);
+            ajcAdjust.CallStatic("getAttributionWithTimeout", ajoCurrentActivity, (long)timeoutInMilliseconds, onAttributionReadProxy);
         }
 
         public static void GetSdkVersion(Action<string> onSdkVersionRead) 
@@ -606,6 +702,15 @@ namespace AdjustSdk
         {
             LastDeeplinkListener onLastDeeplinkReadProxy = new LastDeeplinkListener(onLastDeeplinkRead);
             ajcAdjust.CallStatic("getLastDeeplink", ajoCurrentActivity, onLastDeeplinkReadProxy);
+        }
+
+        public static void GetThirdPartySharingSettingsWithTimeout(
+            int timeoutInMilliseconds,
+            Action<AdjustThirdPartySharingResult> onThirdPartySharingSettingsRead)
+        {
+            ThirdPartySharingSettingsReadListener onThirdPartySharingSettingsReadProxy =
+                new ThirdPartySharingSettingsReadListener(onThirdPartySharingSettingsRead);
+            ajcAdjust.CallStatic("getThirdPartySharingSettingsWithTimeout", ajoCurrentActivity, (long)timeoutInMilliseconds, onThirdPartySharingSettingsReadProxy);
         }
 
         public static void EndFirstSessionDelay()
@@ -645,12 +750,12 @@ namespace AdjustSdk
             AdjustPlayStorePurchase purchase,
             Action<AdjustPurchaseVerificationResult> verificationInfoCallback)
         {
-            onVerificationResultListener = new VerificationResultListener(verificationInfoCallback);
+            VerificationResultListener verificationResultListener = new VerificationResultListener(verificationInfoCallback);
             using (AndroidJavaObject ajoPurchase = new AndroidJavaObject("com.adjust.sdk.AdjustPlayStorePurchase",
                 purchase.ProductId,
                 purchase.PurchaseToken))
             {
-                ajcAdjust.CallStatic("verifyPlayStorePurchase", ajoPurchase, onVerificationResultListener);
+                ajcAdjust.CallStatic("verifyPlayStorePurchase", ajoPurchase, verificationResultListener);
             }
         }
 
@@ -681,7 +786,7 @@ namespace AdjustSdk
             AdjustEvent adjustEvent,
             Action<AdjustPurchaseVerificationResult> verificationInfoCallback)
         {
-            onVerifyAndTrackListener = new VerificationResultListener(verificationInfoCallback);
+            VerificationResultListener verifyAndTrackListener = new VerificationResultListener(verificationInfoCallback);
             using (AndroidJavaObject ajoAdjustEvent =
                 new AndroidJavaObject("com.adjust.sdk.AdjustEvent", adjustEvent.EventToken))
             {
@@ -737,7 +842,7 @@ namespace AdjustSdk
                     ajoAdjustEvent.Call("setPurchaseToken", adjustEvent.PurchaseToken);
                 }
 
-                ajcAdjust.CallStatic("verifyAndTrackPlayStorePurchase", ajoAdjustEvent, onVerifyAndTrackListener);
+                ajcAdjust.CallStatic("verifyAndTrackPlayStorePurchase", ajoAdjustEvent, verifyAndTrackListener);
             }
         }
 
@@ -845,7 +950,7 @@ namespace AdjustSdk
                     }
                     catch (Exception)
                     {
-                        // JSON response reading failed.
+                        // JSON response reading failed
                     }
                 });
             }
@@ -930,9 +1035,56 @@ namespace AdjustSdk
                     }
                     catch (Exception)
                     {
-                        // JSON response reading failed.
-                        // Native Android SDK should send empty JSON object if none available as of v4.12.5.
-                        // Native Android SDK added special logic to send Unity friendly values as of v4.15.0.
+                        // JSON response reading failed
+                        // native Android SDK should send empty JSON object if none available as of v4.12.5
+                        // native Android SDK added special logic to send Unity friendly values as of v4.15.0
+                    }
+                });
+            }
+        }
+
+        private class RemoteTriggerListener : AndroidJavaProxy
+        {
+            private Action<AdjustRemoteTrigger> callback;
+
+            public RemoteTriggerListener(Action<AdjustRemoteTrigger> pCallback)
+                : base("com.adjust.sdk.OnRemoteTriggerListener")
+            {
+                this.callback = pCallback;
+            }
+
+            // native method:
+            // void onRemoteTrigger(AdjustRemoteTrigger remoteTrigger);
+            public void onRemoteTrigger(AndroidJavaObject remoteTrigger)
+            {
+                if (this.callback == null || remoteTrigger == null)
+                {
+                    return;
+                }
+
+                AdjustThreadDispatcher.RunOnMainThread(() =>
+                {
+                    try
+                    {
+                        string label = remoteTrigger.Call<string>("getLabel");
+                        string payload = "{}";
+
+                        using (AndroidJavaObject ajoPayload = remoteTrigger.Call<AndroidJavaObject>("getPayload"))
+                        {
+                            if (ajoPayload != null)
+                            {
+                                payload = ajoPayload.Call<string>("toString");
+                            }
+                        }
+
+                        if (callback != null)
+                        {
+                            callback.Invoke(new AdjustRemoteTrigger(label, payload));
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // remote trigger parsing failed
                     }
                 });
             }
@@ -987,8 +1139,8 @@ namespace AdjustSdk
                     catch (Exception)
                     {
                         // JSON response reading failed.
-                        // Native Android SDK should send empty JSON object if none available as of v4.12.5.
-                        // Native Android SDK added special logic to send Unity friendly values as of v4.15.0.
+                        // native Android SDK should send empty JSON object if none available as of v4.12.5
+                        // native Android SDK added special logic to send Unity friendly values as of v4.15.0
                     }
                 });
             }
@@ -1040,9 +1192,9 @@ namespace AdjustSdk
                     }
                     catch (Exception)
                     {
-                        // JSON response reading failed.
-                        // Native Android SDK should send empty JSON object if none available as of v4.12.5.
-                        // Native Android SDK added special logic to send Unity friendly values as of v4.15.0.
+                        // JSON response reading failed
+                        // native Android SDK should send empty JSON object if none available as of v4.12.5
+                        // native Android SDK added special logic to send Unity friendly values as of v4.15.0
                     }
                 });
             }
@@ -1095,9 +1247,9 @@ namespace AdjustSdk
                     }
                     catch (Exception)
                     {
-                        // JSON response reading failed.
-                        // Native Android SDK should send empty JSON object if none available as of v4.12.5.
-                        // Native Android SDK added special logic to send Unity friendly values as of v4.15.0.
+                        // JSON response reading failed
+                        // native Android SDK should send empty JSON object if none available as of v4.12.5
+                        // native Android SDK added special logic to send Unity friendly values as of v4.15.0
                     }
                 });
             }
@@ -1178,7 +1330,7 @@ namespace AdjustSdk
                     }
                     catch (Exception)
                     {
-                        // Handle potential errors during the verification process
+                        // handle potential errors during the verification process
                     }
                 });
             }
@@ -1310,7 +1462,7 @@ namespace AdjustSdk
                     }
                     catch (Exception)
                     {
-                        // JSON response reading failed.
+                        // JSON response reading failed
                     }
                 });
             }
@@ -1430,6 +1582,102 @@ namespace AdjustSdk
                     if (callback != null)
                     {
                         callback.Invoke(deeplink);
+                    }
+                });
+            }
+        }
+
+        private class ThirdPartySharingSettingsChangedListener : AndroidJavaProxy
+        {
+            private Action<AdjustThirdPartySharingResult> callback;
+
+            public ThirdPartySharingSettingsChangedListener(Action<AdjustThirdPartySharingResult> pCallback)
+                : base("com.adjust.sdk.OnThirdPartySharingSettingsChangedListener")
+            {
+                this.callback = pCallback;
+            }
+
+            // native method:
+            // void onThirdPartySharingSettingsChanged(AdjustThirdPartySharingResult adjustThirdPartySharingResult);
+            public void onThirdPartySharingSettingsChanged(AndroidJavaObject ajoThirdPartySharingResult)
+            {
+                if (this.callback == null)
+                {
+                    return;
+                }
+
+                AdjustThreadDispatcher.RunOnMainThread(() =>
+                {
+                    try
+                    {
+                        if (ajoThirdPartySharingResult == null)
+                        {
+                            if (callback != null)
+                            {
+                                callback.Invoke(null);
+                            }
+                            return;
+                        }
+
+                        string thirdPartySharingSettingsJson =
+                            ajoThirdPartySharingResult.Call<string>("getThirdPartySharingSettingsJson");
+
+                        if (callback != null)
+                        {
+                            callback.Invoke(new AdjustThirdPartySharingResult(thirdPartySharingSettingsJson));
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // third party sharing settings reading failed
+                    }
+                });
+            }
+        }
+
+        private class ThirdPartySharingSettingsReadListener : AndroidJavaProxy
+        {
+            private Action<AdjustThirdPartySharingResult> callback;
+
+            public ThirdPartySharingSettingsReadListener(Action<AdjustThirdPartySharingResult> pCallback)
+                : base("com.adjust.sdk.OnThirdPartySharingSettingsReadListener")
+            {
+                this.callback = pCallback;
+            }
+
+            // native method:
+            // void onThirdPartySharingSettingsRead(AdjustThirdPartySharingResult adjustThirdPartySharingResult);
+            public void onThirdPartySharingSettingsRead(AndroidJavaObject ajoThirdPartySharingResult)
+            {
+                if (this.callback == null)
+                {
+                    return;
+                }
+
+                AdjustThreadDispatcher.RunOnMainThread(() =>
+                {
+                    try
+                    {
+                        if (ajoThirdPartySharingResult == null)
+                        {
+                            if (callback != null)
+                            {
+                                callback.Invoke(null);
+                            }
+                            return;
+                        }
+
+                        string thirdPartySharingSettingsJson =
+                            ajoThirdPartySharingResult.Call<string>("getThirdPartySharingSettingsJson");
+
+                        if (callback != null)
+                        {
+                            callback.Invoke(new AdjustThirdPartySharingResult(thirdPartySharingSettingsJson));
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // third party sharing settings reading failed
                     }
                 });
             }

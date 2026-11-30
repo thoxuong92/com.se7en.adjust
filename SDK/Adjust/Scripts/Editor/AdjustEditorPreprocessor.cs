@@ -36,67 +36,73 @@ namespace AdjustSdk
             if (target == BuildTarget.Android)
             {
 #if UNITY_ANDROID
-                RunPostProcessTasksAndroid();
+                var appManifestPath = Path.Combine(Application.dataPath, "Plugins/Android/AndroidManifest.xml");
+                if (File.Exists(appManifestPath))
+                {
+                    RunPostProcessTasksAndroid(appManifestPath);
+                }
 #endif
+            }
+            else if (target == BuildTarget.iOS)
+            {
+                HandleGoogleOdmDependencies();
+            }
+        }
+
+        private static void HandleGoogleOdmDependencies()
+        {
+            var odmDependenciesPath = "Assets/Adjust/Editor/AdjustGoogleOdmDependencies.xml";
+            if (AdjustSettings.iOSGoogleOdmPlugin)
+            {
+                var guids = AssetDatabase.FindAssets("AdjustEditorPreprocessor t:script");
+                var dependenciesPath = AssetDatabase.GUIDToAssetPath(guids[0]).Replace("Scripts/Editor/AdjustEditorPreprocessor.cs", "Native/Editor/Dependencies.xml");
+                var dependencies = new XmlDocument();
+                dependencies.LoadXml(AssetDatabase.LoadAssetAtPath<TextAsset>(dependenciesPath).text);
+                var iosSdkVersion = dependencies.SelectSingleNode("//iosPod[@name='Adjust']").Attributes["version"].Value;
+                var iosSdkPackage = dependencies.SelectSingleNode("//remoteSwiftPackage[swiftPackage/@name='AdjustSdk']");
+
+                Directory.CreateDirectory(Path.GetDirectoryName(odmDependenciesPath));
+                File.WriteAllText(odmDependenciesPath,
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
+                    "<dependencies>\n" +
+                    "    <iosPods>\n" +
+                    "        <iosPod name=\"Adjust/AdjustGoogleOdmPlugin\" version=\"" + iosSdkVersion + "\" minTargetSdk=\"12.0\"/>\n" +
+                    "    </iosPods>\n" +
+                    "    <remoteSwiftPackage url=\"" + iosSdkPackage.Attributes["url"].Value + "\" version=\"" + iosSdkPackage.Attributes["version"].Value + "\">\n" +
+                    "        <swiftPackage name=\"AdjustGoogleOdmPlugin\" replacesPod=\"Adjust/AdjustGoogleOdmPlugin\"/>\n" +
+                    "    </remoteSwiftPackage>\n" +
+                    "</dependencies>\n");
+                AssetDatabase.ImportAsset(odmDependenciesPath);
+            }
+            else
+            {
+                AssetDatabase.DeleteAsset(odmDependenciesPath);
             }
         }
 
 #if UNITY_ANDROID
-        private static void RunPostProcessTasksAndroid()
+        internal static void RunPostProcessTasksAndroid(string appManifestPath)
         {
-            var isAdjustManifestUsed = false;
-            var androidPluginsPath = Path.Combine(Application.dataPath, "Plugins/Android");
-            var adjustManifestPath = "Packages/com.se7en.adjust/SDK/Adjust/Native/Android/AdjustAndroidManifest.xml";
-            
-            if(!File.Exists(adjustManifestPath))
-            {
-                adjustManifestPath = Path.Combine(Application.dataPath, "service-adjust/SDK/Adjust/Native/Android/AdjustAndroidManifest.xml");
-            }
-            var appManifestPath = Path.Combine(Application.dataPath, "Plugins/Android/AndroidManifest.xml");
-
-            // Check if user has already created AndroidManifest.xml file in its location.
-            // If not, use already predefined AdjustAndroidManifest.xml as default one.
-            if (!File.Exists(appManifestPath))
-            {
-                if (!Directory.Exists(androidPluginsPath))
-                {
-                    Directory.CreateDirectory(androidPluginsPath);
-                }
-
-                isAdjustManifestUsed = true;
-                File.Copy(adjustManifestPath, appManifestPath);
-
-                Debug.Log("[Adjust]: User defined AndroidManifest.xml file not found in Plugins/Android folder.");
-                Debug.Log("[Adjust]: Creating default app's AndroidManifest.xml from AdjustAndroidManifest.xml file.");
-            }
-            else
-            {
-                Debug.Log("[Adjust]: User defined AndroidManifest.xml file located in Plugins/Android folder.");
-            }
-
             // Let's open the app's AndroidManifest.xml file.
             var manifestFile = new XmlDocument();
             manifestFile.Load(appManifestPath);
 
             var manifestHasChanged = false;
 
-            // If Adjust manifest is used, we have already set up everything in it so that 
-            // our native Android SDK can be used properly.
-            if (!isAdjustManifestUsed)
+            // Add needed permissions if they are missing.
+            manifestHasChanged |= AddPermissions(manifestFile);
+
+            // Add intent filter to main activity if it is missing and user wants to use Adjust broadcast receiver.
+            if (AdjustSettings.AndroidUseAdjustBroadcastReceiver)
             {
-                // However, if you already had your own AndroidManifest.xml, we'll now run
-                // some checks on it and tweak it a bit if needed to add some stuff which
-                // our native Android SDK needs so that it can run properly.
-
-                // Add needed permissions if they are missing.
-                manifestHasChanged |= AddPermissions(manifestFile);
-
-                // Add intent filter to main activity if it is missing.
                 manifestHasChanged |= AddBroadcastReceiver(manifestFile);
             }
 
             // Add intent filter to URL schemes for deeplinking
             manifestHasChanged |= AddURISchemes(manifestFile);
+
+            // Add intent filter to App Links for deeplinking
+            manifestHasChanged |= AddAppLinks(manifestFile);
 
             if (manifestHasChanged)
             {
@@ -116,7 +122,7 @@ namespace AdjustSdk
 
         private static bool AddURISchemes(XmlDocument manifest)
         {
-            if (AdjustSettings.AndroidUriSchemes.Length == 0)
+            if (AdjustSettings.AndroidUriSchemes == null || AdjustSettings.AndroidUriSchemes.Length == 0)
             {
                 return false;
             }
@@ -124,13 +130,25 @@ namespace AdjustSdk
 
             // Check if user has defined a custom Android activity name.
             string androidActivityName = "com.unity3d.player.UnityPlayerActivity";
-            if (AdjustSettings.AndroidCustomActivityName.Length != 0)
+            if (!string.IsNullOrEmpty(AdjustSettings.AndroidCustomActivityName))
             {
                 androidActivityName = AdjustSettings.AndroidCustomActivityName;
             }
 
             var intentRoot = manifest.DocumentElement.SelectSingleNode("/manifest/application/activity[@android:name='"
                 + androidActivityName + "']", GetNamespaceManager(manifest));
+            if (intentRoot == null && string.IsNullOrEmpty(AdjustSettings.AndroidCustomActivityName))
+            {
+                intentRoot = manifest.DocumentElement.SelectSingleNode("/manifest/application/activity[meta-data[@android:name='unityplayer.UnityActivity' and @android:value='true']]",
+                    GetNamespaceManager(manifest));
+            }
+            if (intentRoot == null)
+            {
+                Debug.LogError("[Adjust]: Could not find activity with name: " + androidActivityName);
+                Debug.LogError("[Adjust]: Unable to add URI schemes to AndroidManifest.xml.");
+                return false;
+            }
+
             var usedIntentFiltersChanged = false;
             foreach (var uriScheme in AdjustSettings.AndroidUriSchemes)
             {
@@ -168,6 +186,155 @@ namespace AdjustSdk
             }
 
             return usedIntentFiltersChanged;
+        }
+
+        private static bool AddAppLinks(XmlDocument manifest)
+        {
+            if (AdjustSettings.AndroidAppLinksDomains.Length == 0)
+            {
+                return false;
+            }
+            Debug.Log("[Adjust]: Start addition of Android App Links");
+
+            // Check if user has defined a custom Android activity name.
+            string androidActivityName = "com.unity3d.player.UnityPlayerActivity";
+            if (!string.IsNullOrEmpty(AdjustSettings.AndroidCustomActivityName))
+            {
+                androidActivityName = AdjustSettings.AndroidCustomActivityName;
+            }
+
+            var intentRoot = manifest.DocumentElement.SelectSingleNode("/manifest/application/activity[@android:name='"
+                + androidActivityName + "']", GetNamespaceManager(manifest));
+            if (intentRoot == null && string.IsNullOrEmpty(AdjustSettings.AndroidCustomActivityName))
+            {
+                intentRoot = manifest.DocumentElement.SelectSingleNode("/manifest/application/activity[meta-data[@android:name='unityplayer.UnityActivity' and @android:value='true']]",
+                    GetNamespaceManager(manifest));
+            }
+            if (intentRoot == null)
+            {
+                Debug.LogError("[Adjust]: Could not find activity with name: " + androidActivityName);
+                Debug.LogError("[Adjust]: Unable to add Android App Links to AndroidManifest.xml.");
+                return false;
+            }
+
+            var usedIntentFiltersChanged = false;
+            foreach (var domain in AdjustSettings.AndroidAppLinksDomains)
+            {
+                // Remove any leading/trailing whitespace
+                var trimmedDomain = domain.Trim();
+                if (string.IsNullOrEmpty(trimmedDomain))
+                {
+                    continue;
+                }
+
+                // Remove https:// or http:// prefix if present
+                if (trimmedDomain.StartsWith("https://"))
+                {
+                    trimmedDomain = trimmedDomain.Substring(8);
+                }
+                else if (trimmedDomain.StartsWith("http://"))
+                {
+                    trimmedDomain = trimmedDomain.Substring(7);
+                }
+
+                // Remove leading slash if present
+                if (trimmedDomain.StartsWith("/"))
+                {
+                    trimmedDomain = trimmedDomain.Substring(1);
+                }
+
+                if (string.IsNullOrEmpty(trimmedDomain))
+                {
+                    Debug.LogError(string.Format("[Adjust]: Android App Link domain \"{0}\" is invalid and will be ignored.", domain));
+                    continue;
+                }
+
+                // Parse host and path from the domain
+                // e.g., "adj.st/blah" -> host="adj.st", path="/blah"
+                // e.g., "adj.st" -> host="adj.st", path=null
+                string host;
+                string pathPrefix = null;
+                
+                int firstSlashIndex = trimmedDomain.IndexOf('/');
+                if (firstSlashIndex >= 0)
+                {
+                    host = trimmedDomain.Substring(0, firstSlashIndex);
+                    pathPrefix = trimmedDomain.Substring(firstSlashIndex);
+                    // Ensure pathPrefix starts with /
+                    if (!pathPrefix.StartsWith("/"))
+                    {
+                        pathPrefix = "/" + pathPrefix;
+                    }
+                }
+                else
+                {
+                    host = trimmedDomain;
+                }
+
+                if (string.IsNullOrEmpty(host))
+                {
+                    Debug.LogError(string.Format("[Adjust]: Android App Link domain \"{0}\" has invalid host and will be ignored.", domain));
+                    continue;
+                }
+
+                if (!DoesAppLinkAlreadyExist(manifest, host, pathPrefix))
+                {
+                    Debug.Log(string.Format("[Adjust]: Adding new Android App Link with host: {0}, pathPrefix: {1}", host, pathPrefix ?? "(none)"));
+                    var newIntentFilter = GetNewAppLinkIntentFilter(manifest);
+                    var androidDataNode = manifest.CreateElement("data");
+                    AddAndroidNamespaceAttribute(manifest, "scheme", "https", androidDataNode);
+                    AddAndroidNamespaceAttribute(manifest, "host", host, androidDataNode);
+                    if (pathPrefix != null)
+                    {
+                        AddAndroidNamespaceAttribute(manifest, "pathPrefix", pathPrefix, androidDataNode);
+                    }
+                    newIntentFilter.AppendChild(androidDataNode);
+                    intentRoot.AppendChild(newIntentFilter);
+                    Debug.Log(string.Format("[Adjust]: Android App Link domain \"{0}\" successfully added to your app's AndroidManifest.xml file.", domain));
+                    usedIntentFiltersChanged = true;
+                }
+            }
+
+            return usedIntentFiltersChanged;
+        }
+
+        private static XmlElement GetNewAppLinkIntentFilter(XmlDocument manifest)
+        {
+            const string androidName = "name";
+            const string category = "category";
+
+            var intentFilter = manifest.CreateElement("intent-filter");
+            // Add android:autoVerify="true" attribute for App Links verification
+            AddAndroidNamespaceAttribute(manifest, "autoVerify", "true", intentFilter);
+
+            var actionElement = manifest.CreateElement("action");
+            AddAndroidNamespaceAttribute(manifest, androidName, "android.intent.action.VIEW", actionElement);
+            intentFilter.AppendChild(actionElement);
+
+            var defaultCategory = manifest.CreateElement(category);
+            AddAndroidNamespaceAttribute(manifest, androidName, "android.intent.category.DEFAULT", defaultCategory);
+            intentFilter.AppendChild(defaultCategory);
+
+            var browsableCategory = manifest.CreateElement(category);
+            AddAndroidNamespaceAttribute(manifest, androidName, "android.intent.category.BROWSABLE", browsableCategory);
+            intentFilter.AppendChild(browsableCategory);
+
+            return intentFilter;
+        }
+
+        private static bool DoesAppLinkAlreadyExist(XmlDocument manifest, string host, string pathPrefix)
+        {
+            // Build XPath query to check if an App Link with the same host and pathPrefix already exists
+            string xpath;
+            if (pathPrefix != null)
+            {
+                xpath = string.Format("/manifest/application/activity/intent-filter[@android:autoVerify='true']/data[@android:scheme='https' and @android:host='{0}' and @android:pathPrefix='{1}']", host, pathPrefix);
+            }
+            else
+            {
+                xpath = string.Format("/manifest/application/activity/intent-filter[@android:autoVerify='true']/data[@android:scheme='https' and @android:host='{0}' and not(@android:pathPrefix)]", host);
+            }
+            return manifest.DocumentElement.SelectSingleNode(xpath, GetNamespaceManager(manifest)) != null;
         }
 
         private static XmlElement GetNewIntentFilter(XmlDocument manifest)
@@ -258,10 +425,11 @@ namespace AdjustSdk
 
         private static bool AddBroadcastReceiver(XmlDocument manifest)
         {
-            // Deprecated by Google since 2020. Modern Adjust SDK uses Google Play Install Referrer API (BIND_GET_INSTALL_REFERRER_SERVICE).
-            // Injecting android.permission.INSTALL_PACKAGES causes rejection on Google Play Store.
+            // SE7EN: INSTALL_REFERRER broadcast đã bị Google bỏ từ 2020; Adjust SDK hiện dùng Google Play Install Referrer API
+            // (BIND_GET_INSTALL_REFERRER_SERVICE). Receiver này cần quyền android.permission.INSTALL_PACKAGES, khiến app bị Google Play từ chối.
             return false;
 #if false
+            // We're looking for existence of broadcast receiver in the AndroidManifest.xml
             // Check out the example below how that usually looks like:
 
             // <manifest
@@ -343,9 +511,9 @@ namespace AdjustSdk
             Debug.Log("[Adjust]: Adjust broadcast receiver successfully added to your app's AndroidManifest.xml file.");
 
             return true;
+#endif
         }
 
-#endif
         private static bool DoesAdjustBroadcastReceiverExist(XmlDocument manifest)
         {
             var xpath = "/manifest/application/receiver[@android:name='com.adjust.sdk.AdjustReferrerReceiver']";
@@ -373,4 +541,28 @@ namespace AdjustSdk
         }
 #endif
     }
+
+#if UNITY_ANDROID
+    public class AdjustEditorGradlePostprocessor : UnityEditor.Android.IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder
+        {
+            get
+            {
+                return 0;
+            }
+        }
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            // Apps with their own AndroidManifest.xml are handled in OnPreprocessBuild.
+            if (File.Exists(Path.Combine(Application.dataPath, "Plugins/Android/AndroidManifest.xml")))
+            {
+                return;
+            }
+
+            AdjustEditorPreprocessor.RunPostProcessTasksAndroid(Path.Combine(path, "src/main/AndroidManifest.xml"));
+        }
+    }
+#endif
 }

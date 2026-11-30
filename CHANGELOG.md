@@ -2,6 +2,14 @@
 
 All notable changes to this package will be documented in this file.
 
+## [1.0.2] - 2026-11-30
+### Changed
+- Updated the bundled Adjust Unity SDK from 5.4.0 to 5.8.3 (native Android SDK 5.8.1, iOS SDK 5.8.2). See the [Adjust changelog](https://github.com/adjust/unity_sdk/blob/master/CHANGELOG.md) for the SDK changes.
+- Minimum Unity version raised to 2022.3, as required by Adjust SDK 5.8.2+.
+- Android builds now use the Unity-generated manifest: the SDK no longer copies `AdjustAndroidManifest.xml` to `Assets/Plugins/Android`, so the bundled manifest was removed.
+- `AdjustSettings.asset` is no longer shipped in `SDK/Adjust/Resources`. The SDK creates it in `Assets/Adjust/Editor` when needed, so it is not included in app builds.
+- The Adjust `INSTALL_REFERRER` broadcast receiver (needs `android.permission.INSTALL_PACKAGES`, rejected by Google Play) stays disabled: the new `Use Adjust Broadcast Receiver` setting defaults to off and the receiver is never added.
+
 ## [1.0.1] - 2026-11-30
 ### Changed
 - Package renamed from `com.unity.adjust` to `com.se7en.adjust` and now depends on `com.se7en.core`. The GitHub repository was renamed to `thoxuong92/com.se7en.adjust`. First published under the new name as 1.0.0 on 2026-11-30.
