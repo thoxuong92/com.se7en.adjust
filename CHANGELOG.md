@@ -2,6 +2,10 @@
 
 All notable changes to this package will be documented in this file.
 
+## [1.0.3] - 2026-11-30
+### Changed
+- `author.name` is now `SE7EN` (was `joukyuu`), so Unity Package Manager lists the package under "Packages - SE7EN".
+
 ## [1.0.2] - 2026-11-30
 ### Changed
 - Updated the bundled Adjust Unity SDK from 5.4.0 to 5.8.3 (native Android SDK 5.8.1, iOS SDK 5.8.2). See the [Adjust changelog](https://github.com/adjust/unity_sdk/blob/master/CHANGELOG.md) for the SDK changes.
