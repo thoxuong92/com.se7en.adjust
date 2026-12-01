@@ -9,7 +9,7 @@ Package module tích hợp giải pháp phân bổ cài đặt người dùng (*
 ## 🚀 Các Tính Năng Nổi Bật
 
 1. **Attribution, Deep Linking & SKAdNetwork**:
-   - Tự động tích hợp với `Unity.Core.Services.Analytics.AnalyticsService` và `Unity.Core.Services.Tracking.TrackingService`.
+   - Tự động tích hợp với `Unity.Core.Services.Tracking.TrackingService` (doanh thu quảng cáo, event có token). Chỉ đăng ký vào `AnalyticsService` khi game khai báo bảng `AdjustEvents` (xem mục Hướng Dẫn Sử Dụng Code).
    - Tự động xử lý Cold Start & Runtime Deep Links (`Adjust.ProcessDeeplink`).
    - Tích hợp sẵn SKAdNetwork, Apple AdServices và IDFA Reading.
 
@@ -18,7 +18,7 @@ Package module tích hợp giải pháp phân bổ cài đặt người dùng (*
 
 3. **Unity Editor Setup Tool**:
    - Menu: **`Unity Core > Adjust > Setup & Configuration`**.
-   - Quản lý và lưu `AppToken`, `Environment` (Production / Sandbox) vào `Assets/Resources/Info.json`.
+   - Quản lý và lưu `AdjustToken`, `AdjustEnvironment` (Production / Sandbox) vào `Assets/Resources/Info_Android.json` (hoặc `Info.json`, `Info_iOS.json`: cửa sổ mở đúng file game đang dùng). Chỉ sửa hai khoá cấp ngoài cùng này, giữ nguyên phần còn lại của file. Bản 1.0.4 trở về trước có thể ghi ra JSON không hợp lệ khi thêm khoá mới: dùng từ 1.1.0.
 
 4. **Không bị loại khi build (managed stripping)**:
    - Assembly `Unity.Adjust` được đánh dấu `[assembly: AlwaysLinkAssembly]`, nên provider vẫn tự đăng ký trên thiết bị dù không code nào của game tham chiếu tới nó (từ bản 1.0.4; các bản trước bị Unity loại khỏi bản build).
@@ -44,8 +44,8 @@ Cài `com.se7en.core` trước, mở **`Unity Core > Package Manager Hub`** rồ
     }
   ],
   "dependencies": {
-    "com.se7en.core": "1.0.4",
-    "com.se7en.adjust": "1.0.1"
+    "com.se7en.core": "1.1.0",
+    "com.se7en.adjust": "1.1.0"
   }
 }
 ```
@@ -67,23 +67,45 @@ Tăng `version` trong `package.json`, ghi `CHANGELOG.md`, rồi push lên `main`
 
 ## 🛠️ Hướng Dẫn Sử Dụng Code
 
-Gameplay và UI gọi thông qua `Unity.Core.Services.Analytics` hoặc `Unity.Core.Services.Tracking`:
+Doanh thu quảng cáo tự được gửi sang Adjust, game không cần gọi gì.
+
+### Event phải có token
+
+Adjust chỉ nhận event có **event token** (6 ký tự, tạo trên dashboard Adjust). Khai báo bảng tên event → token trong `Info*.json`:
+
+```json
+{
+  "AdjustToken": "…",
+  "AdjustEnvironment": "Production",
+  "AdjustEvents": {
+    "level_complete": "abc123",
+    "purchase": "xyz789"
+  }
+}
+```
 
 ```csharp
 using System.Collections.Generic;
 using Unity.Core.Services.Analytics;
 using Unity.Core.Services.Tracking;
 
-// 1. Gửi sự kiện In-App Event
-AnalyticsService.LogEvent("event_token_abc123", new Dictionary<string, object>
+// 1. Event của game: chỉ event có trong bảng AdjustEvents mới được gửi sang Adjust (kèm tham số dạng callback
+//    parameter). Mọi event khác vẫn tới Firebase như thường và bị Adjust bỏ qua, không báo lỗi.
+AnalyticsService.LogEvent("level_complete", new Dictionary<string, object>
 {
     ["level"] = 10,
     ["score"] = 5000
 });
 
-// 2. Theo dõi chuyển đổi với doanh thu
-TrackingService.TrackEvent("purchase_token_xyz", 4.99, "USD");
+// 2. Theo dõi chuyển đổi với doanh thu: truyền tên trong bảng AdjustEvents, hoặc chính event token.
+TrackingService.TrackEvent("purchase", 4.99, "USD");
 ```
+
+Bản 1.0.4 trở về trước lấy tên event làm token và gửi mọi event của game sang Adjust, nên Adjust từ chối và ghi lỗi cho từng event.
+
+### Lúc nào Adjust SDK không chạy
+
+`AdjustTrackingProvider.IsSdkStarted` là `false` trong Unity Editor (Adjust SDK không chạy ở Editor), khi `AdjustToken` rỗng hoặc khi khởi tạo lỗi. Khi đó mọi lệnh gửi sang Adjust bị bỏ qua và chỉ ghi log dạng `[AdjustTrackingProvider:Mock]`.
 
 ---
 

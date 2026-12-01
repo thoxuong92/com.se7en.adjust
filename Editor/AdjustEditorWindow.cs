@@ -1,8 +1,9 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
+using Unity.Core.Helpers;
 
 namespace Unity.Adjust.Editor
 {
@@ -26,16 +27,31 @@ namespace Unity.Adjust.Editor
             window.Show();
         }
 
+        // Cùng thứ tự với lúc chạy trên Android và với cửa sổ Setup của AppLovin.
+        private static readonly string[] ConfigFiles =
+        {
+            "Assets/Resources/Info_Android.json",
+            "Assets/Resources/Info.json",
+            "Assets/Resources/Info_iOS.json",
+        };
+
         private void OnEnable()
         {
+            // Mở đúng file mà game đang dùng.
+            foreach (var f in ConfigFiles)
+            {
+                if (File.Exists(FullPath(f))) { _targetExportPath = f; break; }
+            }
             LoadCurrentSettings();
         }
 
         private void LoadCurrentSettings()
         {
+            _appToken = "";
+            _isProduction = true;
             try
             {
-                string fullPath = Path.Combine(Application.dataPath, "..", _targetExportPath);
+                string fullPath = FullPath(_targetExportPath);
                 if (File.Exists(fullPath))
                 {
                     string json = File.ReadAllText(fullPath);
@@ -76,9 +92,15 @@ namespace Unity.Adjust.Editor
             _targetExportPath = EditorGUILayout.TextField("Export File:", _targetExportPath);
 
             EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button("Info.json (Mặc định)")) _targetExportPath = "Assets/Resources/Info.json";
-            if (GUILayout.Button("Info_Android.json")) _targetExportPath = "Assets/Resources/Info_Android.json";
-            if (GUILayout.Button("Info_iOS.json")) _targetExportPath = "Assets/Resources/Info_iOS.json";
+            foreach (var f in ConfigFiles)
+            {
+                if (GUILayout.Button(Path.GetFileName(f)))
+                {
+                    _targetExportPath = f;
+                    LoadCurrentSettings();
+                    GUI.FocusControl(null);
+                }
+            }
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.Space(6);
@@ -95,18 +117,18 @@ namespace Unity.Adjust.Editor
         {
             try
             {
-                string fullPath = Path.Combine(Application.dataPath, "..", _targetExportPath);
+                string fullPath = FullPath(_targetExportPath);
                 string dir = Path.GetDirectoryName(fullPath);
                 if (!Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
                 }
 
-                string existing = File.Exists(fullPath) ? File.ReadAllText(fullPath) : "{\n}";
-                string updated = UpsertJsonKey(existing, "AdjustToken", _appToken);
-                updated = UpsertJsonKey(updated, "AdjustEnvironment", _isProduction ? "Production" : "Sandbox");
+                string existing = File.Exists(fullPath) ? File.ReadAllText(fullPath) : "{\n}\n";
+                string updated = FlatJson.Set(existing, "AdjustToken", _appToken ?? "", "AdjustAppToken");
+                updated = FlatJson.Set(updated, "AdjustEnvironment", _isProduction ? "Production" : "Sandbox");
 
-                File.WriteAllText(fullPath, updated);
+                File.WriteAllText(fullPath, updated, new UTF8Encoding(false));
                 AssetDatabase.Refresh();
                 EditorUtility.DisplayDialog("Thành công", $"Đã lưu cấu hình Adjust vào: {_targetExportPath}", "OK");
             }
@@ -116,57 +138,11 @@ namespace Unity.Adjust.Editor
             }
         }
 
-        private string UpsertJsonKey(string json, string key, string value)
-        {
-            string searchKey = $"\"{key}\"";
-            int idx = json.IndexOf(searchKey, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                int colon = json.IndexOf(':', idx + searchKey.Length);
-                int q1 = json.IndexOf('"', colon + 1);
-                int q2 = json.IndexOf('"', q1 + 1);
-                if (q1 >= 0 && q2 > q1)
-                {
-                    return json.Substring(0, q1 + 1) + value + json.Substring(q2);
-                }
-            }
-            else
-            {
-                int lastBrace = json.LastIndexOf('}');
-                if (lastBrace >= 0)
-                {
-                    string toInsert = $"  \"{key}\": \"{value}\",\n";
-                    return json.Insert(lastBrace, toInsert);
-                }
-            }
-            return json;
-        }
+        // Chỉ đọc / ghi khoá cấp ngoài cùng của Info*.json và giữ nguyên phần còn lại của file (FlatJson của core).
+        // Bản trước tự chèn chuỗi vào file: thêm khoá mới thì thiếu dấu phẩy phía trước và thừa dấu phẩy phía sau,
+        // file thành JSON không hợp lệ; token có dấu " cũng làm hỏng file.
+        private static string ExtractValue(string json, params string[] keys) => AdjustConfigData.GetTopLevel(json, keys);
 
-        private string ExtractValue(string json, params string[] keys)
-        {
-            if (string.IsNullOrEmpty(json)) return "";
-            foreach (var key in keys)
-            {
-                string searchKey = $"\"{key}\"";
-                int idx = json.IndexOf(searchKey, StringComparison.OrdinalIgnoreCase);
-                if (idx >= 0)
-                {
-                    int colon = json.IndexOf(':', idx + searchKey.Length);
-                    if (colon >= 0)
-                    {
-                        int q1 = json.IndexOf('"', colon + 1);
-                        if (q1 >= 0)
-                        {
-                            int q2 = json.IndexOf('"', q1 + 1);
-                            if (q2 > q1)
-                            {
-                                return json.Substring(q1 + 1, q2 - q1 - 1);
-                            }
-                        }
-                    }
-                }
-            }
-            return "";
-        }
+        private static string FullPath(string assetPath) => Path.GetFullPath(Path.Combine(Application.dataPath, "..", assetPath));
     }
 }
